@@ -21,6 +21,8 @@ def init_schema(conn: sqlite3.Connection | None = None):
     try:
         conn.executescript(
             """
+            -- Limpieza: los reglamentos ahora viven en ChromaDB (RAG), no en SQLite.
+            DROP TABLE IF EXISTS reglamento_fragmentos;
             CREATE TABLE IF NOT EXISTS laboratorios (
                 id INTEGER PRIMARY KEY,
                 nombre TEXT NOT NULL,
@@ -78,9 +80,6 @@ def init_schema(conn: sqlite3.Connection | None = None):
                 equipo_id INTEGER NOT NULL REFERENCES equipos(id),
                 estado TEXT NOT NULL DEFAULT 'activa',
                 creada_en TEXT NOT NULL
-            );
-            CREATE VIRTUAL TABLE IF NOT EXISTS reglamento_fragmentos USING fts5(
-                documento, laboratorio, escuela, tipo, referencia, texto
             );
             """
         )

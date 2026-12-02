@@ -1,0 +1,3 @@
+fecha_creacion: 2026-12-02T20:58:22.433606
+documentos: 8
+chunks: 365

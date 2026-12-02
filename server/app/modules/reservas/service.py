@@ -122,12 +122,8 @@ def crear_reserva_por_lab(
             "estudiante": str(nombre).strip(),
             "correo_destinatario": envio["destinatario"],
             "correo_estado": envio["estado"],
-            "recordatorios": [
-                "Dejar el carné universitario vigente (Art. 28 a).",
-                "Registrar el uso en la hoja de Control de Uso de los Ambientes (Horas Libres) (Art. 28 c).",
-                "La hora libre puede cancelarse por razones académicas o de mantenimiento (Art. 28 b).",
-                "Prohibido ingresar alimentos y bebidas, y fumar (Art. 20).",
-            ],
+            # Las normas de la reserva (carné, horarios, prohibiciones) NO se guardan aquí:
+            # el agente las consulta con buscar_reglamento (RAG) solo si el usuario pregunta.
         }
 
 

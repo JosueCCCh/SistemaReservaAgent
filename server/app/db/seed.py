@@ -81,95 +81,9 @@ def inicializar_bd():
             equipos,
         )
 
-        # --- Fragmentos de reglamentos (FTS5 fallback si no hay ChromaDB)
-        check_count = conn.execute("SELECT count(*) as count FROM reglamento_fragmentos").fetchone()["count"]
-        if check_count == 0:
-            reglamentos = [
-                (
-                    "Reglamento del Laboratorio de Circuitos y Dispositivos",
-                    "Circuitos y Dispositivos",
-                    "Electrónica",
-                    "reglamento",
-                    "Art. 17",
-                    "Los alumnos tienen una tolerancia máxima de 15 minutos para ingresar a las prácticas de laboratorio. Pasado ese tiempo se considerará inasistencia.",
-                ),
-                (
-                    "Reglamento del Laboratorio de Circuitos y Dispositivos",
-                    "Circuitos y Dispositivos",
-                    "Electrónica",
-                    "reglamento",
-                    "Art. 20",
-                    "Queda terminantemente prohibido ingerir alimentos, bebidas y fumar dentro de las instalaciones del laboratorio. Quien infrinja será retirado del ambiente.",
-                ),
-                (
-                    "Reglamento del Laboratorio de Circuitos y Dispositivos",
-                    "Circuitos y Dispositivos",
-                    "Electrónica",
-                    "reglamento",
-                    "Art. 28",
-                    "El uso de horas libres para prácticas libres de estudiantes requiere: a) Dejar el carné universitario vigente. b) Las horas libres pueden cancelarse por razones académicas o de mantenimiento imprevisto. c) Registrar el uso en la hoja de Control de Uso de los Ambientes.",
-                ),
-                (
-                    "Reglamento del Laboratorio de Circuitos y Dispositivos",
-                    "Circuitos y Dispositivos",
-                    "Electrónica",
-                    "reglamento",
-                    "Art. 31",
-                    "Para solicitar componentes y equipos, el alumno debe presentar su carné universitario y llenar la ficha de requerimiento correspondiente ante el jefe de prácticas o encargado.",
-                ),
-                (
-                    "Reglamento del Laboratorio de Sistemas Digitales",
-                    "Sistemas Digitales",
-                    "Electrónica",
-                    "reglamento",
-                    "Art. 17",
-                    "La tolerancia de ingreso al laboratorio es de 10 minutos. Es obligatorio el uso de guardapolvo blanco.",
-                ),
-                (
-                    "Reglamento del Laboratorio de Sistemas Digitales",
-                    "Sistemas Digitales",
-                    "Electrónica",
-                    "reglamento",
-                    "Art. 28",
-                    "El préstamo de estaciones de trabajo y módulos FPGA durante horas libres se realiza previa reserva registrada y presentación del carné universitario.",
-                ),
-                (
-                    "Reglamento Interno del Laboratorio de Telecomunicaciones",
-                    "Telecomunicaciones",
-                    "Electrónica",
-                    "reglamento",
-                    "Art. 12",
-                    "El Laboratorio de Telecomunicaciones está reservado para sesiones de clase y proyectos de investigación asesorados. No contempla horas libres de reserva individual para estudiantes.",
-                ),
-                (
-                    "Reglamento de Seguridad e Higiene Ocupacional del Laboratorio CIM",
-                    "CIM",
-                    "Industrial",
-                    "seguridad",
-                    "Art. 15",
-                    "El ingreso a la celda de manufactura y robots solo está permitido con calzado de seguridad y previa autorización del docente responsable. Acceso restringido.",
-                ),
-                (
-                    "Reglamento Interno y Protocolos de Seguridad del Taller de Metal Mecánica",
-                    "Metal Mecánica",
-                    "Industrial",
-                    "seguridad",
-                    "Art. 4",
-                    "Es obligatorio el uso de Equipos de Protección Personal (EPP): lentes de policarbonato, botas con punta de acero, overol de trabajo y protección auditiva en zonas de mecanizado.",
-                ),
-                (
-                    "Reglamento Interno y Protocolos de Seguridad del Taller de Metal Mecánica",
-                    "Metal Mecánica",
-                    "Industrial",
-                    "seguridad",
-                    "Art. 28",
-                    "Los equipos y máquinas herramientas solo pueden ser operados bajo la supervisión directa del docente o técnico del taller. No se admiten reservas autónomas.",
-                ),
-            ]
-            conn.executemany(
-                "INSERT INTO reglamento_fragmentos (documento, laboratorio, escuela, tipo, referencia, texto) VALUES (?,?,?,?,?,?)",
-                reglamentos,
-            )
+        # Los reglamentos NO se guardan en SQLite: viven en ChromaDB (RAG semántico).
+        # Fuente versionada: rag_labs_urp/chroma_db -> server/data/chroma_db (npm run rag:setup).
+        # Ver app/modules/reglamentos/service.py (inicializar_rag / buscar_reglamento).
 
         conn.commit()
     print("Base SQLite lista (horarios reales; clases y equipos simulados)")

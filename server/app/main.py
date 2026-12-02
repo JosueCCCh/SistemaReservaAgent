@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import PORT
 from app.db.database import _conectar, init_schema
 from app.db.seed import inicializar_bd
+from app.modules.reglamentos.service import inicializar_rag
 from app.routes.api import api_router
 
 
@@ -16,6 +17,10 @@ async def lifespan(app: FastAPI):
     if count == 0:
         print("Base de datos vacía. Ejecutando auto-seed inicial...")
         inicializar_bd()
+    # RAG semántico: copia la base si falta, precalienta el modelo ONNX y registra
+    # RAG_ACTIVO. Si ChromaDB no puede arrancar, los reglamentos responderán con un
+    # mensaje de error (MENSAJE_RAG_CAIDO) en lugar de usar otra fuente.
+    inicializar_rag()
     yield
 
 

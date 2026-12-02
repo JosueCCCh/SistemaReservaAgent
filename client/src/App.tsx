@@ -81,6 +81,7 @@ export function App() {
   // Estados de reglamentos (RAG)
   const [queryReglamento, setQueryReglamento] = useState('');
   const [resultadosRAG, setResultadosRAG] = useState<FragmentoCita[]>([]);
+  const [notaRAG, setNotaRAG] = useState('');
 
   useEffect(() => {
     cargarDatosGenerales();
@@ -186,6 +187,7 @@ export function App() {
     try {
       const res = await api.buscarReglamentos(queryReglamento);
       setResultadosRAG(res.resultados || []);
+      setNotaRAG(res.error ? res.nota || '' : '');
     } finally {
       setLoading(false);
     }
@@ -502,7 +504,7 @@ export function App() {
                           
                           <p className="text-xs text-slate-500 mt-3 leading-relaxed">
                             {isReservable
-                              ? 'Ambiente equipado con estaciones de trabajo habilitadas para horas de práctica libre bajo el Art. 28 de la URP.'
+                              ? 'Ambiente equipado con estaciones de trabajo habilitadas para horas de práctica libre.'
                               : 'Ambiente de uso docente exclusivo para el desarrollo de clases teóricas y experimentales. Solo consulta de normas e inventario.'}
                           </p>
                         </div>
@@ -839,8 +841,8 @@ export function App() {
             {activeTab === 'reglamentos' && (
               <div className="space-y-6 animate-in fade-in duration-200">
                 <div>
-                  <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Reglamentos y Manuales (RAG FTS5)</h2>
-                  <p className="text-sm text-slate-500 mt-1">Búsqueda textual indexada sobre las normativas de laboratorios de la URP.</p>
+                  <h2 className="text-2xl font-bold text-slate-900 tracking-tight">Reglamentos y Manuales (RAG)</h2>
+                  <p className="text-sm text-slate-500 mt-1">Búsqueda semántica sobre las normativas de laboratorios de la URP, con cita de documento y artículo.</p>
                 </div>
 
                 <div className="bg-white p-6 rounded-2xl border border-slate-200/80 shadow-xs">
@@ -872,7 +874,12 @@ export function App() {
                         <p className="text-slate-700 text-sm leading-relaxed">{item.texto}</p>
                       </div>
                     ))}
-                    {resultadosRAG.length === 0 && (
+                    {notaRAG && (
+                      <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 text-center">
+                        {notaRAG}
+                      </div>
+                    )}
+                    {resultadosRAG.length === 0 && !notaRAG && (
                       <p className="text-xs text-slate-400 py-6 text-center">Ingresa una consulta para buscar artículos en los reglamentos de la facultad.</p>
                     )}
                   </div>

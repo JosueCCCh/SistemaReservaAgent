@@ -1,7 +1,9 @@
 import os
 import re
+import shutil
 from contextlib import closing
-from app.config import COLLECTION_NAME, RAG_DB_PATH
+from pathlib import Path
+from app.config import BASE_DIR, COLLECTION_NAME, RAG_DB_PATH
 from app.db.database import _conectar
 from app.modules.disponibilidad.service import _lab_no_encontrado
 from app.utils.intervalos import _resolver_lab
@@ -12,7 +14,20 @@ try:
 except ImportError:
     chromadb = None
 
+# Fuente versionada de la base vectorial (se copia a RAG_DB_PATH si falta; ver tools/setup-rag.mjs)
+FUENTE_RAG = str(Path(BASE_DIR).parent / "rag_labs_urp" / "chroma_db")
+
+# Prefijo con el que se ingirieron los chunks: "[Reglamento ... (Art. 17)] texto..."
+_PREFIJO_CITA = re.compile(r"^\[[^\]]+\]\s*")
+
+# El RAG (ChromaDB) es la ÚNICA fuente de reglamentos: si no conecta, no hay respaldo.
+MENSAJE_RAG_CAIDO = (
+    "No se ha podido conectar con los reglamentos. "
+    "La base de conocimiento (ChromaDB) no está disponible, inténtalo de nuevo más tarde."
+)
+
 RAG_ACTIVO: "RAGVectorStore | None" = None
+_rag_inicializado = False
 
 
 class RAGVectorStore:
@@ -89,76 +104,61 @@ class RAGVectorStore:
             return self.collection.count()
         return 0
 
+    def probar(self) -> tuple[bool, str]:
+        """Ejecuta una búsqueda real: descarga/prepara el modelo ONNX y valida la colección.
 
-def buscar_reglamentos_fts(consulta: str, laboratorio: str = "") -> dict:
-    """Búsqueda de respaldo en SQLite FTS5 cuando ChromaDB no está disponible"""
-    if not consulta or not consulta.strip():
-        return {"resultados": [], "nota": "Ingresa una consulta para buscar."}
+        A diferencia de `search`, aquí los errores NO se tragan: sirve para decidir si el
+        RAG queda activo o si la fuente no existe (en ese caso, mensaje de error al consultar).
+        """
+        if not self.collection:
+            return False, f"coleccion no disponible en {self.persit_directory}"
+        try:
+            self.collection.query(query_texts=["prueba de consulta"], n_results=1)
+            return True, f"{self.count()} chunks en '{self.collection_name}'"
+        except Exception as e:  # noqa: BLE001 - queremos el motivo, no la excepción
+            return False, f"{type(e).__name__}: {e}"
 
-    lab_filtrado = None
-    if laboratorio.strip():
-        with closing(_conectar()) as conn:
-            lab = _resolver_lab(conn, laboratorio)
-            if not lab:
-                return _lab_no_encontrado(conn)
-            lab_filtrado = lab["nombre"]
 
-    palabras = [w for w in re.sub(r"['\"\\/*?^:;~()\-+]", " ", consulta).split() if len(w) > 2]
-    sanitized_query = " OR ".join(palabras)
-    if not sanitized_query:
-        return {"resultados": [], "nota": "La consulta no contiene términos de búsqueda válidos."}
+def inicializar_rag() -> "RAGVectorStore | None":
+    """Prepara el RAG semántico una sola vez y lo deja registrado en `RAG_ACTIVO`.
 
-    sql = """
-        SELECT documento, laboratorio, escuela, tipo, referencia, texto, rank
-        FROM reglamento_fragmentos
-        WHERE reglamento_fragmentos MATCH ?
+    Idempotente: sirve tanto en el arranque del servidor (lifespan) como en la primera
+    llamada a una tool. Si ChromaDB no está, falta la carpeta o el modelo ONNX no puede
+    cargarse, deja `RAG_ACTIVO = None` y las tools responden con `MENSAJE_RAG_CAIDO`.
     """
-    params = [sanitized_query]
-    if lab_filtrado:
-        sql += " AND laboratorio = ?"
-        params.append(lab_filtrado)
-    sql += " ORDER BY rank LIMIT 5"
+    global RAG_ACTIVO, _rag_inicializado
+    if _rag_inicializado:
+        return RAG_ACTIVO
+    _rag_inicializado = True
 
-    with closing(_conectar()) as conn:
-        rows = conn.execute(sql, params).fetchall()
-        if not rows:
-            like_sql = """
-                SELECT documento, laboratorio, escuela, tipo, referencia, texto
-                FROM reglamento_fragmentos
-                WHERE texto LIKE ?
-            """
-            like_params = [f"%{consulta.strip()}%"]
-            if lab_filtrado:
-                like_sql += " AND laboratorio = ?"
-                like_params.append(lab_filtrado)
-            like_sql += " LIMIT 5"
-            rows = conn.execute(like_sql, like_params).fetchall()
+    # La BD vive fuera de data/ (que está en .gitignore): si falta, se copia desde su fuente.
+    if not os.path.exists(RAG_DB_PATH) and os.path.exists(FUENTE_RAG):
+        try:
+            shutil.copytree(FUENTE_RAG, RAG_DB_PATH)
+            print(f"[rag] Base copiada desde {FUENTE_RAG}")
+        except OSError as e:
+            print(f"[rag] No se pudo copiar la base ({e}); los reglamentos no podran consultarse")
 
-        if not rows:
-            return {"resultados": [], "nota": "No se encontró información en los documentos."}
+    store = RAGVectorStore()
+    ok, detalle = store.probar()
+    if not ok:
+        print(f"[rag] ChromaDB NO disponible ({detalle}) -> los reglamentos no podran consultarse")
+        RAG_ACTIVO = None
+        return None
 
-        return {
-            "resultados": [
-                {
-                    "cita": f"{r['documento']} ({r['referencia']})",
-                    "laboratorio": r["laboratorio"],
-                    "escuela": r["escuela"],
-                    "tipo": r["tipo"],
-                    "texto": r["texto"][:1500],
-                }
-                for r in rows
-            ]
-        }
+    RAG_ACTIVO = store
+    print(f"[rag] ChromaDB activo: {detalle}")
+    return store
 
 
-def listar_documentos_fts() -> dict:
-    with closing(_conectar()) as conn:
-        rows = conn.execute(
-            "SELECT DISTINCT documento, laboratorio, escuela, tipo FROM reglamento_fragmentos ORDER BY laboratorio, documento"
-        ).fetchall()
-        docs = [dict(r) for r in rows]
-        labs = sorted({d["laboratorio"] for d in docs})
-        return {"laboratorios": labs, "documentos": docs}
+def _limpiar_texto(texto: str) -> str:
+    """Quita el prefijo de cita embebido en el chunk para no repetirlo junto al badge."""
+    return _PREFIJO_CITA.sub("", texto, count=1).strip()
+
+
+def _rag_caido() -> dict:
+    """Respuesta cuando ChromaDB no está disponible: el RAG es la única fuente de reglamentos."""
+    return {"resultados": [], "nota": MENSAJE_RAG_CAIDO, "error": "rag_no_disponible"}
 
 
 # ---------- TOOLS DEL AGENTE (Módulo Reglamentos / RAG) ----------
@@ -171,36 +171,61 @@ def buscar_reglamento(consulta: str, laboratorio: str = "") -> dict:
       laboratorio: laboratorio al que se refiere el usuario (Circuitos, Sistemas Digitales, Telecomunicaciones, CIM o Metal Mecánica). Vacío si no menciona ninguno.
     """
     registrar_tool("buscar_reglamento", consulta=consulta, laboratorio=laboratorio)
-    if RAG_ACTIVO and RAG_ACTIVO.count() > 0:
-        filtro = None
-        if laboratorio.strip():
-            with closing(_conectar()) as conn:
-                lab = _resolver_lab(conn, laboratorio)
-                if not lab:
-                    return _lab_no_encontrado(conn)
-                filtro = {"laboratorio": lab["nombre"]}
-        resultados = RAG_ACTIVO.search(consulta, n_results=5, filter_metadata=filtro)
-        if not resultados:
-            return {"resultados": [], "nota": "No se encontró información en los documentos."}
-        salida = []
-        for r in resultados:
-            item = {
-                "cita": r["cita"],
-                "laboratorio": r["metadata"].get("laboratorio", ""),
-                "texto": r["text"][:1500],
-            }
-            if r["distance"] is not None:
-                item["relevancia"] = round(1 - r["distance"], 3)
-            salida.append(item)
-        return {"resultados": salida}
-    return buscar_reglamentos_fts(consulta, laboratorio)
+    if not consulta or not consulta.strip():
+        return {"resultados": [], "nota": "Ingresa una consulta para buscar."}
+    inicializar_rag()
+    if not RAG_ACTIVO or RAG_ACTIVO.count() == 0:
+        print("[rag] busqueda rechazada: ChromaDB no disponible")
+        return _rag_caido()
+
+    filtro = None
+    if laboratorio.strip():
+        with closing(_conectar()) as conn:
+            lab = _resolver_lab(conn, laboratorio)
+            if not lab:
+                return _lab_no_encontrado(conn)
+            filtro = {"laboratorio": lab["nombre"]}
+
+    resultados = RAG_ACTIVO.search(consulta, n_results=5, filter_metadata=filtro)
+    if not resultados:
+        return {
+            "resultados": [],
+            "nota": "No encontré información en los reglamentos para esa consulta.",
+            "motor": "chroma",
+        }
+
+    salida = []
+    for r in resultados:
+        item = {
+            "cita": r["cita"],
+            "laboratorio": r["metadata"].get("laboratorio", ""),
+            "texto": _limpiar_texto(r["text"])[:1500],
+        }
+        if r["distance"] is not None:
+            item["relevancia"] = round(1 - r["distance"], 3)
+        salida.append(item)
+    return {"resultados": salida, "motor": "chroma"}
 
 
 def listar_documentos() -> dict:
-    """Devuelve los documentos y laboratorios reales que hay en la base de conocimiento. Úsala cuando pregunten qué documentos, reglamentos o laboratorios hay."""
+    """Devuelve los documentos y laboratorios reales de la base de conocimiento (RAG). Úsala cuando pregunten qué documentos, reglamentos o laboratorios hay."""
     registrar_tool("listar_documentos")
-    if RAG_ACTIVO and RAG_ACTIVO.count() > 0:
-        docs = RAG_ACTIVO.listar_documentos()
-        labs = sorted({d["laboratorio"] for d in docs})
-        return {"laboratorios": labs, "documentos": docs}
-    return listar_documentos_fts()
+    inicializar_rag()
+    if not RAG_ACTIVO or RAG_ACTIVO.count() == 0:
+        print("[rag] listado rechazado: ChromaDB no disponible")
+        return {
+            "laboratorios": [],
+            "documentos": [],
+            "nota": MENSAJE_RAG_CAIDO,
+            "error": "rag_no_disponible",
+        }
+    docs = RAG_ACTIVO.listar_documentos()
+    if not docs:
+        return {
+            "laboratorios": [],
+            "documentos": [],
+            "nota": "No hay documentos cargados en la base de conocimiento.",
+            "motor": "chroma",
+        }
+    labs = sorted({d["laboratorio"] for d in docs})
+    return {"laboratorios": labs, "documentos": docs, "motor": "chroma"}

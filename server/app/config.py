@@ -26,7 +26,7 @@ DOMINIOS_PERMITIDOS = [d.strip().lower() for d in _raw_domains.split(",") if d.s
 API_KEY = os.getenv("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 
-# RAG (ChromaDB opcional; si no existe, se usa SQLite FTS5)
+# RAG (ChromaDB: unica fuente de reglamentos; si no esta, la tool responde con error)
 RAG_DB_PATH = os.getenv("RAG_DB_PATH", str(BASE_DIR / "data" / "chroma_db"))
 COLLECTION_NAME = os.getenv("COLLECTION_NAME", "reglamentos_labs")
 

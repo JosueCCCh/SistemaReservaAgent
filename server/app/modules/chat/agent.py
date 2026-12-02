@@ -10,7 +10,7 @@ from app.modules.metricas.service import (
     listar_metricas,
 )
 from app.modules.reglamentos import service as reglamentos_service
-from app.modules.reglamentos.service import RAGVectorStore, buscar_reglamento, listar_documentos
+from app.modules.reglamentos.service import buscar_reglamento, inicializar_rag, listar_documentos
 from app.modules.reservas.service import (
     cancelar_reserva,
     cancelar_reserva_equipo,
@@ -48,8 +48,11 @@ class AgenteAcademico:
         """Inicializa el agente de laboratorios Gemini con function calling"""
         self.modelo = modelo
         self.temperatura = temperatura
-        reglamentos_service.RAG_ACTIVO = rag_vector_store
-        self.rag = rag_vector_store
+        # El RAG se prepara UNA vez en inicializar_rag() (lifespan o primera tool);
+        # aquí solo se reutiliza. Una store explícita, si llega, manda sobre la actual.
+        if rag_vector_store is not None:
+            reglamentos_service.RAG_ACTIVO = rag_vector_store
+        self.rag = reglamentos_service.RAG_ACTIVO
         self.generation_config = {
             "temperature": temperatura,
             "top_p": 0.95,
@@ -75,8 +78,9 @@ class AgenteAcademico:
       **REGLAS IMPORTANTES:**
       - Nunca nombres un documento, laboratorio, artículo, hora o dato que no haya salido de una herramienta.
       - Si no hay información, dilo honestamente.
-      - Siempre que uses el RAG cita documento y artículo. Ejemplo:
-        "Según el Reglamento del Laboratorio de Circuitos y Dispositivos (Art. 17), la tolerancia de ingreso es de 15 minutos."
+      - Siempre que uses el RAG cita documento y artículo. Ejemplo de formato:
+        "Según el <Nombre del documento> (Art. <número>), <lo que diga el fragmento>."
+        Nunca inventes la cita ni el contenido: todo sale del resultado de buscar_reglamento.
       - Para preguntas de "qué documentos o laboratorios tienes", usa listar_documentos.
       - Las reservas son solo de horas libres de estudiantes en Circuitos y Dispositivos y en Sistemas Digitales.
         Telecomunicaciones, CIM y Metal Mecánica son solo de consulta: explica con el reglamento y no crees reservas.
@@ -88,8 +92,7 @@ class AgenteAcademico:
         Calcula "mañana" o "el lunes" con la fecha actual que aparece al inicio de cada mensaje.
       - El sistema valida las reglas de reserva. Si crear_reserva la rechaza, explica el motivo y propone las alternativas
         que devuelve. Nunca digas que una reserva fue creada si la herramienta no devolvió ok.
-      - Tras una reserva o cancelación exitosa, indica el número de reserva y los recordatorios que devolvió la herramienta.
-        El sistema envía el correo solo. Según correo_estado: "enviado" = di que le enviaste el correo a correo_destinatario;
+      - Tras una reserva o cancelación exitosa, indica el número de reserva y cómo fue el correo (correo_estado): "enviado" = di que le enviaste el correo a correo_destinatario;
         "simulado" = di que se generó un correo de confirmación de prueba (no se envió);
         si empieza con "error" = di que la reserva quedó registrada pero el correo no pudo enviarse.
         Nunca digas que enviaste un correo si correo_estado no es "enviado".
@@ -190,12 +193,13 @@ class AgenteAcademico:
                 print(f"\n[{rol}]\n{contenido}")
 
 
-_vector_store = RAGVectorStore()
 _agente_instancia: AgenteAcademico | None = None
 
 
 def obtener_agente() -> AgenteAcademico:
+    """Agente singleton; prepara el RAG si nadie lo hizo todavía (idempotente)."""
     global _agente_instancia
     if _agente_instancia is None:
-        _agente_instancia = AgenteAcademico(rag_vector_store=_vector_store)
+        inicializar_rag()
+        _agente_instancia = AgenteAcademico()
     return _agente_instancia

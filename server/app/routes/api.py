@@ -8,7 +8,7 @@ from app.modules.chat.agent import obtener_agente
 from app.modules.disponibilidad import service as disponibilidad_service
 from app.modules.laboratorios import service as laboratorios_service
 from app.modules.metricas import service as metricas_service
-from app.modules.reglamentos.service import buscar_reglamentos_fts, listar_documentos_fts
+from app.modules.reglamentos.service import buscar_reglamento, listar_documentos
 from app.modules.reservas import service as reservas_service
 
 api_router = APIRouter()
@@ -188,15 +188,15 @@ def get_correos(reservaId: int | None = None):
         return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 
-# M8: Reglamentos (RAG)
+# M8: Reglamentos (RAG semántico sobre ChromaDB; es la única fuente)
 @api_router.get("/reglamentos/buscar")
 def get_reglamentos_buscar(q: str = "", laboratorio: str = ""):
-    return buscar_reglamentos_fts(q, laboratorio)
+    return buscar_reglamento(q, laboratorio)
 
 
 @api_router.get("/reglamentos/documentos")
 def get_reglamentos_documentos():
-    return listar_documentos_fts()
+    return listar_documentos()
 
 
 # M9: Asistente IA (Chatbot)

@@ -3,10 +3,11 @@
   "version": "1.0.0",
   "description": "Sistema de Reserva de Laboratorios URP + Agente IA y RAG",
   "scripts": {
-    "dev:server": "cd server && python -m uvicorn app.main:app --reload --port 3000",
+    "dev:server": "cd server && .venv\\Scripts\\python.exe -m uvicorn app.main:app --reload --port 3000",
     "dev:client": "cd client && npm run dev",
-    "seed": "cd server && python -m app.db.seed",
-    "test:server": "cd server && python -m pytest",
-    "start": "cd server && python -m uvicorn app.main:app --port 3000"
+    "seed": "cd server && .venv\\Scripts\\python.exe -m app.db.seed",
+    "test:server": "cd server && .venv\\Scripts\\python.exe -m pytest",
+    "start": "cd server && .venv\\Scripts\\python.exe -m uvicorn app.main:app --port 3000",
+    "rag:setup": "node tools/setup-rag.mjs"
   }
 }

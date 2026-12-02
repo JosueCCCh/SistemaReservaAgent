@@ -69,11 +69,8 @@ def _enviar_correo(conn, tipo: str, reserva_id: int) -> dict:
         asunto = f"Confirmación de reserva n.º {r['id']} - {r['lab']}"
         cuerpo = (
             f"Hola {r['nombre']},\n\nTu reserva de hora libre fue registrada:\n{detalle}\n"
-            "Recuerda:\n"
-            "  - Dejar tu carné universitario vigente (Art. 28 a).\n"
-            "  - Registrar el uso en la hoja de Control de Uso de los Ambientes (Horas Libres) (Art. 28 c).\n"
-            "  - La hora libre puede cancelarse por razones académicas o de mantenimiento (Art. 28 b).\n"
-            "  - Está prohibido ingresar alimentos y bebidas, y fumar (Art. 20).\n\n"
+            "Para conocer las normas del laboratorio (horas libres, uso de ambientes, prohibiciones),\n"
+            "consulta la pestaña Reglamentos del sistema o pregúntale al asistente.\n\n"
             f'Para cancelarla, escribe al asistente: "Cancela la reserva {r["id"]}, mi código es {r["codigo_estudiante"]}".\n\n'
             "Asistente de Laboratorios URP"
         )
