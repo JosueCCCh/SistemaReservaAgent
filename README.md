@@ -10,7 +10,7 @@ Sistema web integral para la gestión y reserva de horas libres en los laborator
 - **Motor de Disponibilidad en Tiempo Real:**
   $$\text{Horas Libres} = \text{Horario Atención} - (\text{Refrigerios} \cup \text{Clases Ocupadas} \cup \text{Reservas Activas})$$
   Filtra automáticamente horas y fechas pasadas en zona horaria `America/Lima` (UTC-5).
-- **Asistente IA con Function Calling (Gemini):** Chatbot interactivo con 9 tools distribuidas en sus módulos de dominio — disponibilidad, reservas, equipos y reglamentos — con soporte de historial de conversación.
+- **Asistente IA con Function Calling (Gemini):** Chatbot interactivo con 13 tools distribuidas en sus módulos de dominio — disponibilidad, reservas, equipos, reglamentos y métricas — con soporte de historial de conversación.
 - **RAG de Reglamentos y Manuales:** Búsqueda semántica con ChromaDB (si está disponible) o de respaldo con SQLite FTS5, con citas normativas precisas (*Documento + Artículo*).
 - **Notificaciones Automáticas por Correo:** Integración con **smtplib + Gmail SMTP** para el envío de confirmaciones, cancelaciones y actualizaciones de equipos con recordatorios de los artículos relevantes del reglamento URP.
 - **Control de Concurrencia:** Base de datos **SQLite (WAL mode)** que previene colisiones y dobles reservas simultáneas.
@@ -24,7 +24,7 @@ Sistema web integral para la gestión y reserva de horas libres en los laborator
 ┌──────────────────────────────────────────────┐
 │           Dashboard Web (React + TS)         │
 │  [Inicio] [Laboratorios] [Reservar] [RAG]    │
-│             [+ Chatbot IA Flotante]          │
+│  [Métricas IA]  [+ Chatbot IA Flotante]      │
 └──────────────────────┬───────────────────────┘
                        │ HTTP / JSON
                        ▼
@@ -63,7 +63,9 @@ SistemaReservaAgent/
 ├── client/                         # Frontend React + Vite
 │   ├── src/
 │   │   ├── api/client.ts           # Funciones fetch a la API REST
-│   │   └── components/ChatWidget.tsx  # Chatbot IA con react-markdown
+│   │   ├── components/ChatWidget.tsx  # Chatbot IA con react-markdown
+│   │   ├── components/MetricasModule.tsx  # Pestaña de métricas del agente
+│   │   └── components/charts/Grafico.tsx  # Gráficas SVG (barras/linea/dona/kpi)
 │   ├── tailwind.config.js
 │   └── package.json
 │
@@ -76,16 +78,22 @@ SistemaReservaAgent/
     │   │   └── seed.py             # inicializar_bd() con datos reales
     │   ├── utils/
     │   │   ├── intervalos.py       # Helpers de tiempo e intervalos
-    │   │   └── tool_logger.py      # LOG_TOOLS compartido entre módulos
+    │   │   ├── tool_logger.py      # LOG_TOOLS compartido entre módulos
+    │   │   └── tool_kwargs.py      # tool_tolerante: defiende las tools de argumentos raros
     │   ├── modules/
     │   │   ├── laboratorios/service.py
     │   │   ├── disponibilidad/service.py   # + tool consultar_disponibilidad
     │   │   ├── notificaciones/service.py   # _enviar_correo (simulado/real)
     │   │   ├── reservas/service.py         # + tools crear/cancelar/equipos
     │   │   ├── reglamentos/service.py      # + tools buscar/listar + RAGVectorStore
+    │   │   ├── metricas/
+    │   │   │   ├── service.py              # store en memoria + tools crear/listar/borrar
+    │   │   │   └── agregaciones.py         # + tool consultar_datos_metrica
     │   │   └── chat/agent.py               # AgenteAcademico + TOOLS list
     │   └── routes/api.py           # Endpoints FastAPI /api/*
-    ├── tests/test_sistema.py       # Suite pytest (5 tests)
+    ├── tests/
+    │   ├── test_sistema.py         # Suite pytest (5 tests)
+    │   └── test_metricas.py        # Métricas: 21 tests
     ├── requirements.txt
     └── .env
 ```
@@ -195,7 +203,7 @@ python -m pytest -v
 
 ## 🤖 Tools del Agente IA
 
-Las 9 herramientas están distribuidas en sus módulos de dominio y se pasan a Gemini vía `enable_automatic_function_calling=True`:
+Las 13 herramientas están distribuidas en sus módulos de dominio y se pasan a Gemini vía `enable_automatic_function_calling=True`:
 
 | Tool | Módulo | Descripción |
 |---|---|---|
@@ -208,6 +216,25 @@ Las 9 herramientas están distribuidas en sus módulos de dominio y se pasan a G
 | `consultar_equipos` | `reservas/` | Inventario y disponibilidad de equipos por horario |
 | `reservar_equipo` | `reservas/` | Agrega equipos a una reserva existente |
 | `cancelar_reserva_equipo` | `reservas/` | Quita equipos de una reserva |
+| `consultar_datos_metrica` | `metricas/` | Datos crudos agregados (reservas, equipos, horas libres, correos) |
+| `crear_metrica` | `metricas/` | **El agente compone la gráfica**: barras, línea, dona o KPI |
+| `listar_metricas` | `metricas/` | Métricas creadas por el agente en la sesión |
+| `eliminar_metrica` | `metricas/` | Borra una gráfica de la pestaña Métricas |
+
+### 📊 Módulo de Métricas y Gráficos
+
+Todo pasa por la pestaña **Métricas** del sidebar y sigue el flujo **datos → IA → mostrar**:
+
+1. **datos:** el agente llama a `consultar_datos_metrica` y recibe conteos agregados (por laboratorio, día, hora, estado, estudiante, etc.).
+2. **IA:** con esos números decide qué visualizar y llama a `crear_metrica`, definiendo título, tipo, etiquetas, valores, unidad y una conclusión.
+3. **mostrar:** `POST /api/chat` devuelve `metricas: [...]`, el chat muestra el chip **«Ver en el módulo»** y el panel las pinta con gráficas en SVG puro + Tailwind (`client/src/components/charts/Grafico.tsx`).
+
+**Características:**
+- **No persisten:** viven en memoria del servidor, agrupadas por un `session_id` que el navegador genera al cargar la página (sin `session_id`, la API responde `400`). Al recargar o salir, el panel empieza de cero. **No hay tablas nuevas ni migraciones.**
+- **El módulo nunca consulta SQLite:** solo recibe la especificación que construyó el agente.
+- **Endpoints:** `GET /api/metricas?sessionId=`, `DELETE /api/metricas/{id}?sessionId=` y el campo `metricas` en `POST /api/chat`.
+- **Tipos de gráfica:** `barras` (comparar categorías), `linea` (evolución), `dona` (proporción) y `kpi` (una cifra destacada), con tabla de datos accesible y animación respetando `prefers-reduced-motion`.
+- **Tolerancia a errores de los tools:** `app/utils/tool_kwargs.py` repara nombres de parámetros inventados por el modelo y convierte cualquier excepción en un motivo que el agente pueda explicar, en vez de romper la conversación.
 
 ---
 

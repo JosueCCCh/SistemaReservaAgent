@@ -7,6 +7,7 @@ from app.db.seed import inicializar_bd
 from app.modules.chat.agent import obtener_agente
 from app.modules.disponibilidad import service as disponibilidad_service
 from app.modules.laboratorios import service as laboratorios_service
+from app.modules.metricas import service as metricas_service
 from app.modules.reglamentos.service import buscar_reglamentos_fts, listar_documentos_fts
 from app.modules.reservas import service as reservas_service
 
@@ -35,6 +36,7 @@ class ChatMessage(BaseModel):
 class ChatBody(BaseModel):
     mensaje: str
     historial: list[ChatMessage] = []
+    sessionId: str = ""
 
 
 # M0: Inicialización y Seed
@@ -204,5 +206,36 @@ def post_chat(body: ChatBody):
         return JSONResponse(status_code=400, content={"error": "Mensaje requerido"})
     agente = obtener_agente()
     historial_dicts = [{"role": m.role, "content": m.content} for m in body.historial]
-    respuesta = agente.procesar_mensaje(historial_dicts, body.mensaje)
-    return {"respuesta": respuesta}
+
+    # Las métricas que cree el agente se guardan en memoria por sesión de página
+    sesion = (body.sessionId or "").strip()
+    token = metricas_service.entrar_sesion(sesion)
+    metricas_service.METRICAS_CREADAS.clear()
+    try:
+        respuesta = agente.procesar_mensaje(historial_dicts, body.mensaje)
+        metricas = list(metricas_service.METRICAS_CREADAS)
+    finally:
+        metricas_service.salir_sesion(token)
+        metricas_service.METRICAS_CREADAS.clear()
+
+    return {"respuesta": respuesta, "metricas": metricas}
+
+
+# M10: Métricas y gráficos creados por el Agente IA (memoria volátil por sesión)
+@api_router.get("/metricas")
+def get_metricas(sessionId: str = ""):
+    if not sessionId.strip():
+        return JSONResponse(status_code=400, content={"error": "sessionId es requerido"})
+    return {"metricas": list(reversed(metricas_service.obtener_metricas(sessionId.strip())))}
+
+
+@api_router.delete("/metricas/{metrica_id}")
+def delete_metrica(metrica_id: str, sessionId: str = ""):
+    if not sessionId.strip():
+        return JSONResponse(status_code=400, content={"error": "sessionId es requerido"})
+    ok = metricas_service.eliminar_de_sesion(sessionId.strip(), metrica_id)
+    if not ok:
+        return JSONResponse(
+            status_code=404, content={"ok": False, "motivo": "Métrica no encontrada"}
+        )
+    return {"ok": True, "id": metrica_id}

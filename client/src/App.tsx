@@ -17,17 +17,43 @@ import {
   Cog,
   ArrowRight,
   Info,
-  Sparkles
+  Sparkles,
+  BarChart3
 } from 'lucide-react';
 import { api } from './api/client';
-import type { Laboratorio, Equipo, Reserva, DisponibilidadResponse, FragmentoCita } from './api/client';
+import type { Laboratorio, Equipo, Reserva, DisponibilidadResponse, FragmentoCita, Metrica } from './api/client';
 import { ChatWidget } from './components/ChatWidget';
+import { MetricasModule } from './components/MetricasModule';
+
+type TabId = 'inicio' | 'laboratorios' | 'reservar' | 'mis-reservas' | 'equipos' | 'reglamentos' | 'metricas';
+
+const nuevoSessionId = (): string => {
+  try {
+    if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
+  } catch {
+    /* navegadores sin crypto.randomUUID */
+  }
+  return `s-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+};
+
+// Identifica la sesión del navegador: agrupa las métricas que crea el agente y
+// muere al recargar la página (se evalúa una sola vez, al cargar el módulo).
+const SESSION_ID = nuevoSessionId();
 
 export function App() {
-  const [activeTab, setActiveTab] = useState<'inicio' | 'laboratorios' | 'reservar' | 'mis-reservas' | 'equipos' | 'reglamentos'>('laboratorios');
+  const [activeTab, setActiveTab] = useState<TabId>('laboratorios');
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [chatDocked, setChatDocked] = useState(false);
+
+  // Estado del módulo de métricas (no persisten: viven en memoria del servidor)
+  const [metricas, setMetricas] = useState<Metrica[]>([]);
+  const [metricasCargando, setMetricasCargando] = useState(false);
+  const [metricaRecienCreada, setMetricaRecienCreada] = useState<string | null>(null);
+  const [sugerenciaChat, setSugerenciaChat] = useState<{ texto: string; key: number }>({
+    texto: '',
+    key: 0,
+  });
 
   // Estados generales
   const [laboratorios, setLaboratorios] = useState<Laboratorio[]>([]);
@@ -165,6 +191,48 @@ export function App() {
     }
   };
 
+  // ------------------------------------------------ Módulo de métricas (IA)
+  const cargarMetricas = async () => {
+    setMetricasCargando(true);
+    try {
+      const lista = await api.getMetricas(SESSION_ID);
+      setMetricas(lista);
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setMetricasCargando(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'metricas') cargarMetricas();
+  }, [activeTab]);
+
+  const handleMetricasCreadas = (nuevas: Metrica[]) => {
+    if (!nuevas?.length) return;
+    setMetricas((prev) => {
+      const existentes = new Set(prev.map((m) => m.id));
+      const nuevasSinRepetir = nuevas.filter((m) => !existentes.has(m.id));
+      return nuevasSinRepetir.length ? [...nuevasSinRepetir, ...prev] : prev;
+    });
+    setMetricaRecienCreada(nuevas[nuevas.length - 1].id);
+  };
+
+  const handleEliminarMetrica = async (id: string) => {
+    setMetricas((prev) => prev.filter((m) => m.id !== id));
+    if (metricaRecienCreada === id) setMetricaRecienCreada(null);
+    try {
+      await api.eliminarMetrica(SESSION_ID, id);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const pedirAlAgente = (texto: string) => {
+    setChatOpen(true);
+    setSugerenciaChat((s) => ({ texto, key: s.key + 1 }));
+  };
+
   // Función para obtener icono temático según el laboratorio
   const getLabIcon = (nombre: string) => {
     if (nombre.includes('Circuitos')) return <Cpu className="w-6 h-6 text-emerald-600" />;
@@ -219,6 +287,7 @@ export function App() {
             { id: 'reservar', label: 'Disponibilidad y Reserva', icon: CalendarCheck },
             { id: 'mis-reservas', label: 'Mis Reservas', icon: Clock },
             { id: 'equipos', label: 'Inventario de Equipos', icon: Wrench },
+            { id: 'metricas', label: 'Métricas IA', icon: BarChart3 },
             { id: 'reglamentos', label: 'Reglamentos (RAG)', icon: BookOpen }
           ].map((item) => {
             const Icon = item.icon;
@@ -810,6 +879,22 @@ export function App() {
                 </div>
               </div>
             )}
+
+            {/* VISTA 7: MÉTRICAS Y GRÁFICOS DEL AGENTE IA */}
+            {activeTab === 'metricas' && (
+              <MetricasModule
+                metricas={metricas}
+                cargando={metricasCargando}
+                recienCreada={metricaRecienCreada}
+                onEliminar={handleEliminarMetrica}
+                onRefrescar={cargarMetricas}
+                onPedirAlAgente={() =>
+                  pedirAlAgente(
+                    'Gráficame las reservas por laboratorio de este mes'
+                  )
+                }
+              />
+            )}
           </div>
         </main>
       </div>
@@ -820,6 +905,11 @@ export function App() {
         setOpen={setChatOpen} 
         docked={chatDocked} 
         setDocked={setChatDocked} 
+        sessionId={SESSION_ID}
+        onMetricasCreadas={handleMetricasCreadas}
+        irAMetricas={() => setActiveTab('metricas')}
+        sugerencia={sugerenciaChat.texto}
+        sugerenciaKey={sugerenciaChat.key}
       />
     </div>
   );

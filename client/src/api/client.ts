@@ -47,6 +47,26 @@ export interface FragmentoCita {
   texto: string;
 }
 
+export type GraficoTipo = 'barras' | 'linea' | 'dona' | 'kpi';
+
+export interface Metrica {
+  id: string;
+  titulo: string;
+  subtitulo: string;
+  tipo: GraficoTipo;
+  etiquetas: string[];
+  valores: number[];
+  descripcion: string;
+  unidad: string;
+  creada_en: string;
+  creada_por: string;
+}
+
+export interface RespuestaChat {
+  respuesta: string;
+  metricas: Metrica[];
+}
+
 const API_BASE = import.meta.env.VITE_API_URL ? String(import.meta.env.VITE_API_URL).replace(/\/$/, '') : '';
 
 export const api = {
@@ -119,20 +139,43 @@ export const api = {
     return res.json();
   },
 
-  async enviarChat(mensaje: string, historial: { role: string; content: string }[]) {
+  async getMetricas(sessionId: string): Promise<Metrica[]> {
+    const res = await fetch(`${API_BASE}/api/metricas?sessionId=${encodeURIComponent(sessionId)}`);
+    if (!res.ok) return [];
+    const data = await res.json();
+    return Array.isArray(data.metricas) ? data.metricas : [];
+  },
+
+  async eliminarMetrica(sessionId: string, metricaId: string): Promise<boolean> {
+    const res = await fetch(
+      `${API_BASE}/api/metricas/${metricaId}?sessionId=${encodeURIComponent(sessionId)}`,
+      { method: 'DELETE' }
+    );
+    return res.ok;
+  },
+
+  async enviarChat(
+    mensaje: string,
+    historial: { role: string; content: string }[],
+    sessionId = ''
+  ): Promise<RespuestaChat> {
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 45000);
     try {
       const res = await fetch(`${API_BASE}/api/chat`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mensaje, historial }),
+        body: JSON.stringify({ mensaje, historial, sessionId }),
         signal: controller.signal
       });
       if (!res.ok) {
         throw new Error(`HTTP ${res.status}`);
       }
-      return await res.json();
+      const data = await res.json();
+      return {
+        respuesta: data.respuesta,
+        metricas: Array.isArray(data.metricas) ? data.metricas : []
+      };
     } finally {
       clearTimeout(timeoutId);
     }

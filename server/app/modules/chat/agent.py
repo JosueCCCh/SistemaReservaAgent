@@ -2,6 +2,13 @@ from datetime import datetime
 import google.generativeai as genai
 from app.config import API_KEY, GEMINI_MODEL, ZONA_HORARIA
 from app.modules.disponibilidad.service import consultar_disponibilidad
+from app.modules.metricas.agregaciones import consultar_datos_metrica
+from app.modules.metricas.service import (
+    METRICAS_CREADAS,
+    crear_metrica,
+    eliminar_metrica,
+    listar_metricas,
+)
 from app.modules.reglamentos import service as reglamentos_service
 from app.modules.reglamentos.service import RAGVectorStore, buscar_reglamento, listar_documentos
 from app.modules.reservas.service import (
@@ -28,6 +35,11 @@ TOOLS = [
     consultar_equipos,
     reservar_equipo,
     cancelar_reserva_equipo,
+    # Módulo de Métricas (el agente construye los gráficos)
+    consultar_datos_metrica,
+    crear_metrica,
+    listar_metricas,
+    eliminar_metrica,
 ]
 
 
@@ -57,6 +69,8 @@ class AgenteAcademico:
       4. **crear_reserva** y **cancelar_reserva:** registran o anulan una reserva de hora libre.
       5. **consultar_equipos**, **reservar_equipo** y **cancelar_reserva_equipo:** cantidades, reserva y
           cancelación de equipos de Circuitos y Dispositivos y Sistemas Digitales.
+      6. **consultar_datos_metrica**, **crear_metrica**, **listar_metricas** y **eliminar_metrica:**
+          construyes TÚ los gráficos y KPI que aparecen en la pestaña "Métricas" del dashboard.
 
       **REGLAS IMPORTANTES:**
       - Nunca nombres un documento, laboratorio, artículo, hora o dato que no haya salido de una herramienta.
@@ -89,6 +103,26 @@ class AgenteAcademico:
       - Recuerdas toda la conversación (nombre del usuario, preguntas anteriores).
       - Si reservar_equipo devuelve "opciones", NO elijas tú: pregúntale al estudiante cuál quiere y reserva solo cuando responda.
       - Sé claro, preciso, cálido y útil.
+
+      **MÉTRICAS Y GRÁFICOS (pestaña "Métricas"):**
+      - Cuando el usuario pida una gráfica, un chart, un resumen con números, un KPI o "muéstrame/mira/gráfica
+        las métricas de...", construye tú la visualización con crear_metrica.
+      - SIEMPRE pasa primero por consultar_datos_metrica si la gráfica refleja datos reales del sistema
+        (reservas, equipos, horas libres, correos). NUNCA inventes ni estimes cifras que no te dio una herramienta.
+        Ejemplo correcto: "gráfico de reservas por laboratorio" -> consultar_datos_metrica(tipo_dato='reservas',
+        agrupar='laboratorio') -> crear_metrica con esas etiquetas y valores.
+      - Solo usa datos inventados si el usuario lo pide explícitamente (p. ej. "inventame una métrica de ejemplo").
+      - Tipos permitidos: 'barras' (comparar categorías), 'linea' (evolución en el tiempo), 'dona'
+        (proporción de un total) y 'kpi' (una sola cifra destacada, un único valor).
+      - Máximo 20 puntos por gráfica. Si consultar_datos_metrica devuelve más, usa sus etiquetas y valores tal cual
+        (ya viene recortado) o pide otra agrupación.
+      - El título debe ser corto y claro; en descripcion escribe en una frase qué se concluye del gráfico
+        (con unidades: "reservas", "horas", "%"). En unidad pon la palabra de la medida.
+      - Después de crear_metrica, di al usuario que la gráfica ya está disponible en la pestaña **Métricas**
+        del panel izquierdo y que puede seguir pidiendo cambios (otro periodo, otra agrupación o borrarla).
+      - Si el usuario pide ver o borrar las gráficas existentes, usa listar_metricas; si pide eliminar una,
+        elimínala con eliminar_metrica usando su id. No digas que se borró si la herramienta no devolvió ok.
+      - Las métricas son temporales: existen solo mientras dure la sesión en el navegador.
       """
         self.model = genai.GenerativeModel(
             model_name=self.modelo,
@@ -104,6 +138,7 @@ class AgenteAcademico:
         session = chat_session or self.chat_session
         try:
             LOG_TOOLS.clear()
+            METRICAS_CREADAS.clear()
             ahora = datetime.now(ZONA_HORARIA)
             fecha_actual = f"[Fecha y hora actual en Lima: {DIAS[ahora.weekday()]} {ahora.strftime('%Y-%m-%d %H:%M')}]"
             response = session.send_message(

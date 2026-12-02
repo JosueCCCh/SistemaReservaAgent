@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
@@ -16,6 +17,17 @@ from app.modules.reservas.service import (
 )
 
 
+def _fecha_prueba() -> str:
+    """Próximo lunes futuro: la disponibilidad filtra fechas pasadas y las de hoy."""
+    dia = date.today() + timedelta(days=7)
+    while dia.weekday() != 0:
+        dia += timedelta(days=1)
+    return dia.strftime("%Y-%m-%d")
+
+
+FECHA_PRUEBA = _fecha_prueba()
+
+
 @pytest.fixture(scope="module", autouse=True)
 def setup_db():
     inicializar_bd()
@@ -27,7 +39,7 @@ def setup_db():
 
 
 def test_disponibilidad_circuitos():
-    disp = calcular_disponibilidad("Circuitos y Dispositivos", "2026-11-30")
+    disp = calcular_disponibilidad("Circuitos y Dispositivos", FECHA_PRUEBA)
     assert disp["laboratorio"] == "Circuitos y Dispositivos"
     assert "10:00 a 13:00" in disp["horas_libres"]
     assert "16:00 a 17:00" in disp["horas_libres"]
@@ -43,7 +55,7 @@ def test_buscar_reglamento_rag():
 def test_crear_y_duplicar_y_equipos_y_cancelar_reserva():
     res = crear_reserva(
         laboratorio="Circuitos y Dispositivos",
-        fecha="2026-11-30",
+        fecha=FECHA_PRUEBA,
         hora_inicio="10:00",
         hora_fin="12:00",
         codigo_estudiante="202311373",
@@ -56,7 +68,7 @@ def test_crear_y_duplicar_y_equipos_y_cancelar_reserva():
     # Duplicado
     dup = crear_reserva(
         laboratorio="Circuitos y Dispositivos",
-        fecha="2026-11-30",
+        fecha=FECHA_PRUEBA,
         hora_inicio="10:00",
         hora_fin="12:00",
         codigo_estudiante="202311373",
@@ -91,7 +103,7 @@ def test_crear_y_duplicar_y_equipos_y_cancelar_reserva():
 
 
 def test_telecomunicaciones_sin_reservas():
-    disp = calcular_disponibilidad("Telecomunicaciones", "2026-11-30")
+    disp = calcular_disponibilidad("Telecomunicaciones", FECHA_PRUEBA)
     assert "no contempla reservas" in disp["error"]
     assert "horas_libres" not in disp
 

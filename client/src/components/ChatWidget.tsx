@@ -10,36 +10,62 @@ import {
   User, 
   Minus, 
   PanelRightClose, 
-  PanelRightOpen 
+  PanelRightOpen,
+  BarChart3
 } from 'lucide-react';
 import { api } from '../api/client';
+import type { Metrica } from '../api/client';
 
 interface ChatWidgetProps {
   open: boolean;
   setOpen: (open: boolean) => void;
   docked: boolean;
   setDocked: (docked: boolean) => void;
+  /** Agrupa las métricas creadas por el agente y muere al recargar la página */
+  sessionId: string;
+  /** Pasa al Dashboard las métricas creadas en esta respuesta */
+  onMetricasCreadas: (metricas: Metrica[]) => void;
+  /** Navega a la pestaña "Métricas" */
+  irAMetricas: () => void;
+  /** Texto que el módulo quiere precargar en el input del chat */
+  sugerencia: string;
+  /** Cambia de valor para volver a precargar la misma sugerencia */
+  sugerenciaKey: number;
 }
+
+const SALUDO =
+  '¡Hola! Soy el **Asistente IA de los Laboratorios de la URP** 🏛️\n\nPuedo ayudarte a consultar reglamentos y normas de seguridad, revisar horas libres, registrar tu reserva de práctica libre o **crear gráficos y métricas** del sistema.';
 
 export const ChatWidget: React.FC<ChatWidgetProps> = ({
   open,
   setOpen,
   docked,
-  setDocked
+  setDocked,
+  sessionId,
+  onMetricasCreadas,
+  irAMetricas,
+  sugerencia,
+  sugerenciaKey
 }) => {
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; content: string }[]>([
     {
       role: 'assistant',
-      content: '¡Hola! Soy el **Asistente IA de los Laboratorios de la URP** 🏛️\n\nPuedo ayudarte a consultar reglamentos y normas de seguridad, revisar horas libres o registrar tu reserva de práctica libre.'
+      content: SALUDO
     }
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
+  const [metricasCreadas, setMetricasCreadas] = useState<Metrica[]>([]);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
+
+  // El módulo de métricas puede pedirnos que precarguemos una consulta
+  useEffect(() => {
+    if (sugerenciaKey > 0 && sugerencia) setInput(sugerencia);
+  }, [sugerenciaKey, sugerencia]);
 
   const handleSend = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
@@ -53,8 +79,14 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
     setLoading(true);
 
     try {
-      const res = await api.enviarChat(userText, previousHistory);
+      const res = await api.enviarChat(userText, previousHistory, sessionId);
       setMessages([...newHistory, { role: 'assistant', content: res.respuesta }]);
+      if (res.metricas && res.metricas.length > 0) {
+        setMetricasCreadas(res.metricas);
+        onMetricasCreadas(res.metricas);
+      } else {
+        setMetricasCreadas([]);
+      }
     } catch {
       setMessages([...newHistory, { role: 'assistant', content: 'Lo siento, ocurrió un error al comunicarme con el asistente de laboratorios.' }]);
     } finally {
@@ -86,10 +118,10 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
           {/* Reiniciar chat */}
           <button
             type="button"
-            onClick={() => setMessages([{
-              role: 'assistant',
-              content: '¡Hola! Soy el **Asistente IA de los Laboratorios de la URP** 🏛️\n\nPuedo ayudarte a consultar reglamentos y normas de seguridad, revisar horas libres o registrar tu reserva de práctica libre.'
-            }])}
+            onClick={() => {
+              setMessages([{ role: 'assistant', content: SALUDO }]);
+              setMetricasCreadas([]);
+            }}
             className="p-1.5 hover:bg-emerald-800/80 rounded-lg text-emerald-200 hover:text-white transition-colors"
             title="Reiniciar conversación"
           >
@@ -150,6 +182,21 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
                 {isUser ? m.content : (
                   <ReactMarkdown>{m.content}</ReactMarkdown>
                 )}
+
+                {/* Chip: la IA acaba de crear métricas en esta respuesta */}
+                {!isUser && i === messages.length - 1 && metricasCreadas.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      irAMetricas();
+                      if (!docked) setOpen(false);
+                    }}
+                    className="mt-3 w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-700 hover:from-emerald-700 hover:to-teal-800 text-white text-[12px] font-bold shadow-md shadow-emerald-700/20 transition-all active:scale-95 border border-emerald-400/40"
+                  >
+                    <BarChart3 size={14} />
+                    Ver {metricasCreadas.length === 1 ? 'la métrica' : `${metricasCreadas.length} métricas`} en el módulo
+                  </button>
+                )}
               </div>
 
               {isUser && (
@@ -183,17 +230,18 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
           {[
             '¿Qué laboratorios puedo reservar?',
             '¿Horas libres para hoy?',
+            'Gráficame las reservas por laboratorio',
             '¿Cuál es la tolerancia de ingreso?'
-          ].map((sugerencia, idx) => (
+          ].map((texto, idx) => (
             <button
               key={idx}
               type="button"
               onClick={() => {
-                setInput(sugerencia);
+                setInput(texto);
               }}
               className="text-[11px] font-medium bg-white hover:bg-emerald-50 text-slate-600 hover:text-emerald-800 border border-slate-200/80 hover:border-emerald-300 rounded-lg px-2.5 py-1 transition-all"
             >
-              {sugerencia}
+              {texto}
             </button>
           ))}
         </div>
